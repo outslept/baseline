@@ -1,93 +1,121 @@
-import type { BaselineStatus, FeatureQuery, QueryBuilder, QueryInput } from "./types";
+import type { FeatureQuery, QueryBuilder, QueryInput } from "./types";
 
-function isString(x: unknown): x is string {
-  return typeof x === "string";
+interface Term {
+  readonly text: string;
+  /** Free-form text that may contain operators, so it is grouped when combined with other terms. */
+  readonly raw: boolean;
 }
 
-function isQueryBuilder(x: unknown): x is QueryBuilder {
-  return (
-    typeof x === "object" &&
-    x !== null &&
-    typeof (x as QueryBuilder).toString === "function" &&
-    typeof (x as QueryBuilder).clone === "function"
-  );
+const NEEDS_QUOTES = /["\s:()\\]/;
+const UNSAFE_BARE_TOKEN = /[\s"()]/;
+
+function isQueryBuilder(value: unknown): value is QueryBuilder {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<Record<keyof QueryBuilder, unknown>>;
+  return typeof candidate.clone === "function" && typeof candidate.andRaw === "function";
 }
 
-export function q(initial?: QueryInput): QueryBuilder {
-  const terms: string[] = [];
+/** Quotes a value when it contains whitespace, `:`, parentheses, quotes or backslashes. */
+function quote(value: string): string {
+  if (!NEEDS_QUOTES.test(value)) return value;
+  return `"${value.replace(/[\\"]/g, "\\$&")}"`;
+}
 
-  const push = (t?: string) => {
-    if (!t) return;
-    const tt = t.trim();
-    if (tt) terms.push(tt);
-  };
+function requireValue(value: string, label: string): string {
+  if (value.trim() === "") throw new TypeError(`${label} must not be empty`);
+  return value;
+}
 
-  const quote = (v: string) => {
-    if (!/["\s:()]/.test(v)) return v;
-    return `"${v.replace(/"/g, '\\"')}"`;
+function requireBareToken(value: string, label: string): string {
+  if (value === "" || UNSAFE_BARE_TOKEN.test(value)) {
+    throw new TypeError(
+      `${label} must be non-empty and contain no whitespace, quotes or parentheses`,
+    );
+  }
+  return value;
+}
+
+function createBuilder(initial: readonly Term[]): QueryBuilder {
+  const terms: Term[] = [...initial];
+
+  const add = (text: string, raw: boolean): QueryBuilder => {
+    const trimmed = text.trim();
+    if (trimmed !== "") terms.push({ text: trimmed, raw });
+    return api;
   };
 
   const api: QueryBuilder = {
-    baseline(status: BaselineStatus) {
-      push(`baseline_status:${status}`);
-      return api;
+    baseline(status) {
+      return add(`baseline_status:${status}`, false);
     },
-    range(start: string, end: string) {
-      push(`baseline_date:${start}..${end}`);
-      return api;
+    range(start, end) {
+      const from = requireBareToken(start, "range start");
+      const to = requireBareToken(end, "range end");
+      return add(`baseline_date:${from}..${to}`, false);
     },
-    id(id: string) {
-      push(`id:${quote(id)}`);
-      return api;
+    id(id) {
+      return add(`id:${quote(requireValue(id, "id"))}`, false);
     },
-    group(group: string) {
-      push(`group:${quote(group)}`);
-      return api;
+    group(group) {
+      return add(`group:${quote(requireValue(group, "group"))}`, false);
     },
-    snapshot(s: string) {
-      push(`snapshot:${quote(s)}`);
-      return api;
+    snapshot(s) {
+      return add(`snapshot:${quote(requireValue(s, "snapshot"))}`, false);
     },
-    custom(qStr: string) {
-      push(qStr);
-      return api;
+    custom(text) {
+      return add(text, true);
     },
-    andRaw(term: string) {
-      push(term);
-      return api;
+    andRaw(term) {
+      return add(term, true);
     },
     toString() {
-      return terms.join(" AND ");
+      const combined = terms.length > 1;
+      return terms
+        .map((term) =>
+          combined && term.raw && /\s/.test(term.text) ? `(${term.text})` : term.text,
+        )
+        .join(" AND ");
     },
     clone() {
-      const copy = q();
-      terms.forEach((t) => copy.andRaw(t));
-      return copy;
+      return createBuilder(terms);
     },
   };
-
-  if (initial) {
-    if (isString(initial)) {
-      api.custom(initial);
-    } else if (isQueryBuilder(initial)) {
-      api.custom(initial.toString());
-    } else {
-      const i = initial as FeatureQuery;
-      if (i.baselineStatus) api.baseline(i.baselineStatus);
-      if (i.baselineDateRange) api.range(i.baselineDateRange.start, i.baselineDateRange.end);
-      if (i.featureId) api.id(i.featureId);
-      if (i.group) api.group(i.group);
-      if (i.snapshot) api.snapshot(i.snapshot);
-      if (i.customQuery?.trim()) api.custom(i.customQuery);
-    }
-  }
 
   return api;
 }
 
+function applyFeatureQuery(builder: QueryBuilder, query: FeatureQuery): QueryBuilder {
+  if (query.baselineStatus) builder.baseline(query.baselineStatus);
+  if (query.baselineDateRange) {
+    builder.range(query.baselineDateRange.start, query.baselineDateRange.end);
+  }
+  if (query.featureId) builder.id(query.featureId);
+  if (query.group) builder.group(query.group);
+  if (query.snapshot) builder.snapshot(query.snapshot);
+  if (query.customQuery) builder.custom(query.customQuery);
+  return builder;
+}
+
+/**
+ * Creates a query builder, optionally seeded from a string, a {@link FeatureQuery}
+ * or another builder. The input is copied; later changes to a seed builder do not
+ * affect the result.
+ *
+ * Terms are joined with `AND`. Raw text that contains whitespace is wrapped in
+ * parentheses when combined with other terms, so `OR` inside it keeps its meaning.
+ *
+ * @throws {TypeError} When `id`, `group` or `snapshot` is blank, or a range bound is empty
+ * or contains whitespace, quotes or parentheses.
+ */
+export function q(initial?: QueryInput): QueryBuilder {
+  const builder = createBuilder([]);
+  if (initial === undefined) return builder;
+  if (typeof initial === "string") return builder.custom(initial);
+  if (isQueryBuilder(initial)) return builder.custom(initial.toString());
+  return applyFeatureQuery(builder, initial);
+}
+
+/** Renders any {@link QueryInput} to the value of the `q` search parameter. */
 export function normalizeQuery(input?: QueryInput): string {
-  if (!input) return "";
-  if (isString(input)) return input.trim();
-  if (isQueryBuilder(input)) return input.toString();
-  return q(input as FeatureQuery).toString();
+  return q(input).toString();
 }
