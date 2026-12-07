@@ -1,50 +1,64 @@
 # baseline
 
-A tiny, readable TypeScript client for the Web Platform Status API. Fetch Baseline status and browser compatibility data with a clean, chainable API.
+A tiny, readable TypeScript client for the [Web Platform Status API](https://webstatus.dev). Fetch Baseline status and browser compatibility data with a clean, chainable API.
 
-## Quick Start
+- Typed client and query builder, no runtime dependencies.
+- Pagination as async iterators: `pages()` and `stream()`.
+- Retries with exponential backoff, `Retry-After` support, per-attempt timeouts and `AbortSignal`.
+- Typed errors with a machine-readable `code`.
+
+Requires a runtime with global `fetch`, `AbortSignal.reason` and `AbortSignal.throwIfAborted` (Node.js 20+, modern browsers), or pass your own `fetch`.
+
+## Quick start
 
 ```ts
 import { createWebStatusClient, q } from "baseline";
 
 const api = createWebStatusClient();
 
-// Get all widely supported features
+// All widely supported features
 const widelySupported = await api.baseline("widely");
 
-// Get CSS features
+// CSS features
 const cssFeatures = await api.css();
 
-// Get a specific feature by ID
-const feature = await api.feature("css-grid");
+// A single feature by id (null if there is no exact match)
+const grid = await api.feature("grid");
 
-// Get features by group with status filter
-const newJSFeatures = await api.byGroup("javascript", "newly");
+// Features of a group, filtered by status
+const newJsFeatures = await api.byGroup("javascript", "newly");
 
-// Use the query builder for flexible searches
-const recentNewCSS = await api.features(
+// The query builder for flexible searches
+const recentCss = await api.features(
   q().group("css").baseline("newly").range("2023-01-01", "2024-12-31"),
 );
 ```
 
-## API
+## Client
 
 ```ts
-import { createWebStatusClient, q } from "baseline";
+import { createWebStatusClient } from "baseline";
+
 const api = createWebStatusClient(options?);
 ```
 
-**Options:**
+`createWebStatusClient` throws a `RangeError` for an invalid `timeout`, `retry` or `backoff`, and a `TypeError` if `baseURL` is not a valid URL.
 
-- `baseURL?: string` (default: `https://api.webstatus.dev/v1/features`)
-- `timeout?: number` (ms, per attempt, default: `30000`)
-- `retry?: number` (attempts, default: `3`)
-- `backoff?: { base?: number; factor?: number; max?: number; jitter?: boolean }`
-- `headers?: HeadersInit`
-- `userAgent?: string`
-- `fetch?: typeof fetch` (to inject your own implementation)
+### Options
 
-**Client methods:**
+| Option      | Type                                                                 | Default                                 |
+| ----------- | -------------------------------------------------------------------- | --------------------------------------- |
+| `baseURL`   | `string`                                                             | `https://api.webstatus.dev/v1/features` |
+| `timeout`   | `number` (ms, per attempt; `0` or `Infinity` disables it)            | `30000`                                 |
+| `retry`     | `number` (retries after the first attempt, integer >= 0)             | `3`                                     |
+| `backoff`   | `{ base?: number; factor?: number; max?: number; jitter?: boolean }` | `{ 300, 2, 5000, true }`                |
+| `headers`   | `HeadersInit`                                                        | none                                    |
+| `userAgent` | `string` (sent as `user-agent`, overrides the same header)           | none                                    |
+| `fetch`     | `FetchLike`                                                          | `globalThis.fetch`, resolved per call   |
+
+`retry: 3` means at most 4 attempts. Browsers ignore `user-agent`.
+
+### Methods
 
 - `features(query?, opts?): Promise<Feature[]>`
 - `feature(id, opts?): Promise<Feature | null>`
@@ -57,12 +71,22 @@ const api = createWebStatusClient(options?);
 - `pages(query?, opts?): AsyncGenerator<ApiResponse>`
 - `stream(query?, opts?): AsyncGenerator<Feature>`
 
-**Request options (`opts`):**
+`query` is a string, a `FeatureQuery` object or a builder created with `q()`. `status` is `"limited" | "newly" | "widely"`.
 
-- `signal?: AbortSignal`
-- `headers?: HeadersInit`
-- `timeout?: number`
-- `retry?: number`
+`features()` and the shortcut methods load every page into memory. For large result sets use `stream()` or `pages()`.
+
+`feature(id)` searches by `id:` and returns the first feature whose `feature_id` equals `id`, stopping as soon as it is found. It returns `null` if there is none.
+
+### Request options (`opts`)
+
+| Option    | Type          | Description                                    |
+| --------- | ------------- | ---------------------------------------------- |
+| `signal`  | `AbortSignal` | Aborts the request. See [Abort](#abort).       |
+| `headers` | `HeadersInit` | Merged over the client headers.                |
+| `timeout` | `number`      | Overrides the client `timeout` for this call.  |
+| `retry`   | `number`      | Overrides the client `retry` for this call.    |
+
+For paginated calls the options apply to every page request, and `timeout` is per attempt, not for the whole iteration.
 
 ## Query builder
 
@@ -71,54 +95,157 @@ import { q } from "baseline";
 
 const query = q().baseline("widely").group("css").range("2023-01-01", "2024-12-31");
 
-const str = query.toString(); // "baseline_status:widely AND group:css AND baseline_date:2023-01-01..2024-12-31"
-const out = await api.features(query);
+query.toString();
+// "baseline_status:widely AND group:css AND baseline_date:2023-01-01..2024-12-31"
+
+const features = await api.features(query);
 ```
 
-Shortcuts:
+Terms are always joined with `AND`. The builder is **mutable**: every method appends a term and returns the same builder. Use `clone()` to branch:
 
-- `q().id("css.subgrid")`
-- `q().snapshot("ecmascript-2023")`
-- `q().custom('-baseline_status:limited')` // negation
-- `q().custom('baseline_status:newly OR baseline_status:widely')` // OR
+```ts
+const base = q().group("css");
+const widely = base.clone().baseline("widely");
+const newly = base.clone().baseline("newly");
+```
+
+### Methods
+
+- `baseline(status)`
+- `range(start, end)`
+- `id(id)`
+- `group(group)`
+- `snapshot(name)`
+- `custom(text)` and `andRaw(text)`: append raw query text. Blank text is ignored.
+- `toString()`
+- `clone()`
+
+```ts
+q().id("subgrid");
+q().snapshot("ecmascript-2023");
+q().custom("-baseline_status:limited"); // negation
+q().custom("baseline_status:newly OR baseline_status:widely"); // OR
+```
+
+### Seeding
+
+`q()` accepts a string, a `FeatureQuery` or another builder. The input is copied, so later changes to a seed builder do not affect the result.
+
+```ts
+q("group:css");
+q({ group: "css", baselineStatus: "widely", baselineDateRange: { start: "2023-01-01", end: "2024-12-31" } });
+q(otherBuilder);
+```
+
+`FeatureQuery` fields are `baselineStatus`, `baselineDateRange`, `featureId`, `group`, `snapshot` and `customQuery`. They are combined with `AND`.
+
+`normalizeQuery(input?)` renders any query input to the value sent as the `q` parameter. An empty query is not sent at all.
+
+### Quoting and grouping
+
+- Values of `id`, `group` and `snapshot` are quoted when they contain whitespace, `:`, parentheses, quotes or backslashes. Quotes and backslashes are escaped.
+- Raw text that contains whitespace is wrapped in parentheses when it is combined with other terms, so `OR` keeps its meaning:
+
+```ts
+q().custom("group:css OR group:html").baseline("widely").toString();
+// "(group:css OR group:html) AND baseline_status:widely"
+```
+
+- `id`, `group` and `snapshot` throw a `TypeError` for a blank value. `range` throws a `TypeError` if a bound is empty or contains whitespace, quotes or parentheses.
 
 ## Streaming and pagination
 
 ```ts
-// Stream features one by one
+// Features one by one
 for await (const f of api.stream(q().baseline("newly"))) {
   console.log(f.feature_id, f.name);
 }
 
-// Or page-by-page
+// Page by page
 for await (const page of api.pages(q().group("javascript"))) {
   console.log("count:", page.data.length, "total:", page.metadata?.total);
 }
 ```
 
-The API paginates responses. Use `pages()` or `stream()` to iterate until `metadata.next_page_token` is absent. `metadata.total` may be present for total matches.
+Requests are made lazily, one per iteration. Iteration ends when `metadata.next_page_token` is missing or empty, or when a page has no data. If the server returns a page token that was already used, the iterator throws a `WebStatusError` with code `BAD_RESPONSE` instead of looping forever.
+
+## Errors
+
+Every failure is a `WebStatusError`, except an abort requested through `signal` (see [Abort](#abort)).
+
+```ts
+import { WebStatusError } from "baseline";
+
+try {
+  await api.css();
+} catch (error) {
+  if (error instanceof WebStatusError && error.code === "HTTP") {
+    console.error(error.status, error.body);
+  } else {
+    throw error;
+  }
+}
+```
+
+| `code`         | Meaning                                                                        | Retried |
+| -------------- | ------------------------------------------------------------------------------ | ------- |
+| `HTTP`         | Non-2xx status. `status`, `statusText` and `body` are set.                     | 429, 5xx |
+| `TIMEOUT`      | The per-attempt timeout elapsed.                                               | yes     |
+| `NETWORK`      | The request failed before a complete response arrived. `cause` has the error.  | yes     |
+| `BAD_RESPONSE` | The response is not valid JSON or does not have the expected envelope.         | no      |
+
+Properties: `code`, `url`, `status`, `statusText`, `body` (parsed JSON, or the text clipped to 4096 characters), `retryAfterMs` and `cause`.
+
+### Retries
+
+Network errors, timeouts, `429` and `5xx` are retried up to `retry` times. Other statuses, such as `400` and `404`, fail immediately. The delay between attempts is `base * factor^attempt`, capped at `max`, and shortened by a random 0–20% when `jitter` is on.
+
+If the server sends `Retry-After`, that delay is used instead. When it is longer than `backoff.max`, the error is thrown immediately rather than waiting.
+
+### Abort
+
+```ts
+const controller = new AbortController();
+const promise = api.features(q().group("css"), { signal: controller.signal });
+controller.abort();
+await promise; // rejects with controller.signal.reason
+```
+
+An abort is never retried, and the client rethrows `signal.reason` as is, not a `WebStatusError`. An already aborted signal fails before any request is made. To limit the whole call rather than one attempt, pass `AbortSignal.timeout(ms)`.
 
 ## Data shape
 
-The HTTP API returns:
+`ApiResponse`:
 
-- `ApiResponse`
-  - `data: Feature[]`
-  - `metadata?: { next_page_token?: string; total?: number }`
+- `data: Feature[]`. A missing `data` is normalized to `[]`.
+- `metadata?: { next_page_token?: string; total?: number }`
 
-Feature highlights:
+`Feature`:
 
 - `feature_id: string`
 - `name: string`
 - `baseline: { status: "limited" | "newly" | "widely"; low_date?: string; high_date?: string }`
 - `spec: { links: { link: string }[] }`
-- `browser_implementations`: partial record of:
-  - `chrome`, `chrome_android`, `edge`, `firefox`, `firefox_android`, `safari`, `safari_ios`
-  - each: `{ date?: string; status: string; version?: string }`
-- Optional extras that may appear:
+- `browser_implementations`: a partial record of `chrome`, `chrome_android`, `edge`, `firefox`, `firefox_android`, `safari` and `safari_ios`. Each value is `{ date?: string; status: string; version?: string }`.
+- Optional fields:
+  - `group?: string`
   - `developer_signals?: { link: string; upvotes?: number }`
-  - `usage?:` per-browser usage, e.g. `{ chrome?: { daily?: number } }`
-  - `wpt?: { experimental?: { [browser]: { score?: number; metadata?: Record<string, unknown> } }, stable?: ... }`
+  - `usage?`: per browser, e.g. `{ chrome?: { daily?: number } }`
+  - `wpt?: { experimental?, stable? }`: per browser, `{ score?: number; metadata?: Record<string, JsonValue> }`
+
+## Limitations
+
+- Only the response envelope is validated. Individual features are cast to `Feature` without checking, so fields that the API omits may be missing at runtime.
+- Results are not cached, and the client does not limit the request rate.
+- The query string is built on the client, but its syntax is interpreted by the API. A query the API rejects is reported as an `HTTP` error.
+
+## Development
+
+```sh
+pnpm install
+pnpm verify
+pnpm build
+```
 
 ## License
 
