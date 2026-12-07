@@ -6,38 +6,59 @@
   "keywords": [
     "baseline",
     "browser-compatibility",
+    "typescript",
     "web-features",
-    "web-platform"
+    "web-platform",
+    "webstatus"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OWNER/baseline.git"
+  },
   "files": [
     "dist"
   ],
   "type": "module",
-  "main": "./dist/client.cjs",
-  "module": "./dist/client.js",
-  "types": "./dist/client.d.cts",
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.cts",
   "exports": {
     ".": {
-      "types": "./dist/client.d.cts",
-      "import": "./dist/client.js",
-      "require": "./dist/client.cjs"
-    }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "tsdown",
-    "prepublishOnly": "pnpm build",
-    "lint": "oxlint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "oxlint --deny-warnings",
     "lint:fix": "oxlint --fix",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "typecheck": "tsc --noEmit"
+    "verify": "pnpm typecheck && pnpm lint && pnpm fmt:check && pnpm test",
+    "prepublishOnly": "pnpm verify && pnpm build"
   },
   "devDependencies": {
     "@types/node": "^22.15.21",
     "oxfmt": "^0.64.0",
     "oxlint": "^1.79.0",
-    "tsdown": "^0.22.14"
+    "tsdown": "^0.22.14",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "packageManager": "pnpm@10.17.1"
 }
