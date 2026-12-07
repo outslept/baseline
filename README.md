@@ -79,12 +79,12 @@ const api = createWebStatusClient(options?);
 
 ### Request options (`opts`)
 
-| Option    | Type          | Description                                    |
-| --------- | ------------- | ---------------------------------------------- |
-| `signal`  | `AbortSignal` | Aborts the request. See [Abort](#abort).       |
-| `headers` | `HeadersInit` | Merged over the client headers.                |
-| `timeout` | `number`      | Overrides the client `timeout` for this call.  |
-| `retry`   | `number`      | Overrides the client `retry` for this call.    |
+| Option    | Type          | Description                                   |
+| --------- | ------------- | --------------------------------------------- |
+| `signal`  | `AbortSignal` | Aborts the request. See [Abort](#abort).      |
+| `headers` | `HeadersInit` | Merged over the client headers.               |
+| `timeout` | `number`      | Overrides the client `timeout` for this call. |
+| `retry`   | `number`      | Overrides the client `retry` for this call.   |
 
 For paginated calls the options apply to every page request, and `timeout` is per attempt, not for the whole iteration.
 
@@ -133,7 +133,11 @@ q().custom("baseline_status:newly OR baseline_status:widely"); // OR
 
 ```ts
 q("group:css");
-q({ group: "css", baselineStatus: "widely", baselineDateRange: { start: "2023-01-01", end: "2024-12-31" } });
+q({
+  group: "css",
+  baselineStatus: "widely",
+  baselineDateRange: { start: "2023-01-01", end: "2024-12-31" },
+});
 q(otherBuilder);
 ```
 
@@ -187,12 +191,12 @@ try {
 }
 ```
 
-| `code`         | Meaning                                                                        | Retried |
-| -------------- | ------------------------------------------------------------------------------ | ------- |
-| `HTTP`         | Non-2xx status. `status`, `statusText` and `body` are set.                     | 429, 5xx |
-| `TIMEOUT`      | The per-attempt timeout elapsed.                                               | yes     |
-| `NETWORK`      | The request failed before a complete response arrived. `cause` has the error.  | yes     |
-| `BAD_RESPONSE` | The response is not valid JSON or does not have the expected envelope.         | no      |
+| `code`         | Meaning                                                                       | Retried  |
+| -------------- | ----------------------------------------------------------------------------- | -------- |
+| `HTTP`         | Non-2xx status. `status`, `statusText` and `body` are set.                    | 429, 5xx |
+| `TIMEOUT`      | The per-attempt timeout elapsed.                                              | yes      |
+| `NETWORK`      | The request failed before a complete response arrived. `cause` has the error. | yes      |
+| `BAD_RESPONSE` | The response is not valid JSON or does not have the expected envelope.        | no       |
 
 Properties: `code`, `url`, `status`, `statusText`, `body` (parsed JSON, or the text clipped to 4096 characters), `retryAfterMs` and `cause`.
 

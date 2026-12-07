@@ -61,9 +61,9 @@ describe("q()", () => {
     it.each(["2024 01-01", "2024)-01-01", '2024"-01-01'])(
       "rejects an unsafe date range bound %j",
       (start) => {
-        expect(() =>
-          normalizeQuery({ baselineDateRange: { start, end: "2024-12-31" } }),
-        ).toThrow(TypeError);
+        expect(() => normalizeQuery({ baselineDateRange: { start, end: "2024-12-31" } })).toThrow(
+          TypeError,
+        );
       },
     );
   });
@@ -125,9 +125,9 @@ describe("normalizeQuery()", () => {
   });
 
   it("renders a baseline date range", () => {
-    expect(
-      normalizeQuery({ baselineDateRange: { start: "2024-01-01", end: "2024-12-31" } }),
-    ).toBe("baseline_date:2024-01-01..2024-12-31");
+    expect(normalizeQuery({ baselineDateRange: { start: "2024-01-01", end: "2024-12-31" } })).toBe(
+      "baseline_date:2024-01-01..2024-12-31",
+    );
   });
 
   it("parenthesizes customQuery when combined with other fields", () => {

@@ -337,7 +337,9 @@ describe("HTTP errors and retries", () => {
 describe("network and response errors", () => {
   it("retries a network failure", async () => {
     const fetchMock = mockFetch();
-    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(page(["a"]));
+    fetchMock
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(page(["a"]));
 
     await createClient(fetchMock).features();
 
